@@ -114,6 +114,7 @@ if [ "${cid}" = "${before}" ]; then
   # image digest unchanged, so compose left the container alone:
   # there is no startup to observe, only state to assert
   test "$(docker inspect -f '{{.State.Running}}' "${cid}")" = true
+  docker inspect -f '{{.State.Health.Status}}' "${cid}"   # healthy, from the base image
 else
   # fresh container: wait for supervisord, let an early crash surface
   docker logs "${cid}" 2>&1 | grep "success: app entered RUNNING state"
@@ -121,9 +122,17 @@ else
   test "$(docker inspect -f '{{.State.Running}}' "${cid}")" = true
   ! docker logs "${cid}" 2>&1 | grep "exited: app"        # log belongs to this deploy
   test "$(docker inspect -f '{{.RestartCount}}' "${cid}")" = 0
+  test "$(docker inspect -f '{{.State.Health.Status}}' "${cid}")" = healthy
 fi
 test -s /home/tai/snapshot-processor/data/snapshot_processor_creds   # token intact
 ```
+
+The last assertion in each branch comes from the **base image** (`base-app`
+a8a9687 onward): it ships `[unix_http_server]` in `supervisord.conf` and declares
+`HEALTHCHECK /opt/app/healthcheck.sh`, which fails unless every supervised program
+is `RUNNING`. That is a live signal, so it is worth asserting on a container this
+deploy did *not* replace; an image built before it reports `none`, and the job
+prints that rather than failing.
 
 Two traps this avoids, both of which produced **false failures** on 2026-11-28:
 
@@ -136,11 +145,13 @@ Two traps this avoids, both of which produced **false failures** on 2026-11-28:
   `ValueError` crash of 2026-11-28 08:00:58. The check is only meaningful for a
   container this deploy created, so it is gated on the id having changed.
 
-Why not something better (yet):
+Why the checks look like this:
 
-* The app exposes no endpoint; supervisord has **no control socket** in this base
-  image (`supervisorctl status` fails with `unix:///data/supervisor.sock no such
-  file`), so there is no uniform runtime health signal to query.
+* The app exposes no endpoint, and supervisord had **no control socket** in the
+  base image until `base-app` a8a9687 (`supervisorctl status` used to fail with
+  `unix:///data/supervisor.sock no such file`). That change enables the socket and
+  ships `healthcheck.sh`, so the container now reports a real health status; an
+  image built before it reports `none` and the job only prints that.
 * The app's own log lines do not reach `docker logs`; there is no `Startup
   complete.` landmark in this project to grep for. Supervisord's "entered RUNNING
   state" is the only landmark, short of adding an endpoint.
@@ -149,6 +160,11 @@ Why not something better (yet):
   that is investigated later, an FTP `220` banner would be the better assertion —
   but do not build a gate on today's behaviour.
 * `ss -ltn` is worthless here for the same reason.
+* `healthcheck.sh` proves the supervised programs are RUNNING, not that the
+  pipeline is making progress: a wedged thread is invisible to it. The signal for
+  that already exists (`event.heartbeat.<device>` on RabbitMQ, `capture_time`/
+  `detect_time` gauges), so a readiness check would belong there rather than in a
+  synthetic endpoint.
 
 The genuinely meaningful checks are outside the deploy job: a camera upload
 arriving, a detection appearing in `data/detect/`, or a Drive upload landing.

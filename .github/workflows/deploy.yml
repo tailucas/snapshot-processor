@@ -112,6 +112,26 @@ jobs:
             rm -f "${log}"
           }
 
+          # The base image declares HEALTHCHECK /opt/app/healthcheck.sh, which
+          # reports every supervised program's state (see base-app's
+          # container.md section 8). That is the live signal this deploy should
+          # gate on; an image built before it reports "none", and the state
+          # assertions below still apply.
+          wait_healthy() {
+            local status=""
+            for _ in $(seq 1 20); do
+              status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$1")"
+              case "${status}" in
+                healthy) echo "health: healthy"; return 0 ;;
+                none) echo "health: image declares no HEALTHCHECK; relying on program state"; return 0 ;;
+              esac
+              sleep 3
+            done
+            echo "::error::container never became healthy (last status: ${status})"
+            docker inspect -f '{{json .State.Health}}' "$1" | head -c 4000; echo
+            return 1
+          }
+
           # The app exposes no endpoint (supervisord is the runtime contract, see
           # .clinerules/deploy.md), so its startup is only visible in this log.
           # Do not use `ss -ltn`: docker-proxy accepts every published port
@@ -122,6 +142,7 @@ jobs:
             echo "Container unchanged (image already current); asserting state only."
             test "$(docker inspect -f '{{.State.Running}}' "${cid}")" = true \
               || { echo "::error::container is not running"; docker logs --tail 40 "${cid}"; exit 1; }
+            wait_healthy "${cid}"
           else
             echo "Container recreated; waiting for supervisord to report the app up."
             for _ in $(seq 1 15); do
@@ -143,9 +164,10 @@ jobs:
             fi
             test "$(docker inspect -f '{{.RestartCount}}' "${cid}")" = 0 \
               || { echo "::error::container has restarted"; exit 1; }
+            wait_healthy "${cid}"
           fi
 
-          docker inspect "${cid}" --format 'status={{.State.Status}} restarts={{.RestartCount}}'
+          docker inspect "${cid}" --format 'status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}}'
           docker logs --tail 8 "${cid}"
 
       - name: Log out of GHCR
