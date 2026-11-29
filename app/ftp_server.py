@@ -13,6 +13,13 @@ from app import FTP_NOTIFY_URL
 from tailucas_pylib import APP_NAME, app_config, log
 from tailucas_pylib.creds import Creds
 
+#: How many completed-upload hints may wait in the send queue. A notification is
+#: a "look at this path now" hint, not work to preserve: by the time a backlog of
+#: them drains the file has long since settled and the file system watcher has
+#: usually handled it already, so a shallow queue that fails fast is more useful
+#: than a deep one that delivers an hour-old hint (see .clinerules/mq.md).
+NOTIFY_SEND_HWM = 64
+
 
 def _file_size(file_path: str) -> int | None:
     """Size of a file, or None when it is gone or unreadable."""
@@ -30,13 +37,17 @@ class FtpUploadNotifier:
     the file system (where a finished upload and one still being written look
     the same). Notifications are advisory: the receiver still reads, size-checks
     and decodes the file, and its file system watcher still covers anything this
-    channel misses.
+    channel misses. Congestion is therefore a normal, recoverable condition and
+    not an error: the send never blocks, the queue is deliberately shallow, and
+    only the first failure of an episode is reported at WARNING.
     """
 
     def __init__(self, notify_url: str):
         self._notify_url = notify_url
         self._context: zmq.Context | None = None
         self._socket: zmq.Socket | None = None
+        # notifications dropped since the channel last accepted one
+        self._dropped: int = 0
         if len(notify_url) == 0:
             return
         try:
@@ -44,6 +55,13 @@ class FtpUploadNotifier:
             self._socket = self._context.socket(zmq.PUSH)
             # a notification may never hold up a transfer or a shutdown
             self._socket.setsockopt(zmq.LINGER, 0)
+            # fail fast instead of queueing: only a completed connection is used
+            # (so a hint is never parked behind a receiver that is still starting
+            # or restarting) and the waiting room is small (see NOTIFY_SEND_HWM),
+            # because a stale hint is worthless and the watcher still reports the
+            # upload either way
+            self._socket.setsockopt(zmq.IMMEDIATE, 1)
+            self._socket.setsockopt(zmq.SNDHWM, NOTIFY_SEND_HWM)
             self._socket.connect(notify_url)
         except zmq.ZMQError as e:
             log.warning(
@@ -76,11 +94,30 @@ class FtpUploadNotifier:
         try:
             self._socket.send(msgpack.packb(notification), flags=zmq.NOBLOCK)
         except (zmq.ZMQError, msgpack.PackException) as e:
-            log.warning(
+            # the channel is congested or down, which is expected and survivable:
+            # report the first failure of an episode at WARNING, then keep the
+            # per-upload detail at DEBUG so a backlog cannot read like a broken
+            # channel. Each dropped hint means "wait for the file system event".
+            self._dropped += 1
+            report = log.warning if self._dropped == 1 else log.debug
+            report(
                 "Unable to send FTP upload notification",
-                extra={"file": file_path, "notify_url": self._notify_url, "error": str(e)},
+                extra={
+                    "file": file_path,
+                    "notify_url": self._notify_url,
+                    "dropped_notifications": self._dropped,
+                    "error": str(e),
+                },
             )
         else:
+            if self._dropped:
+                # close the loop opened by the WARNING: how many hints were lost,
+                # and that the channel is taking them again
+                log.info(
+                    "FTP upload notification channel recovered",
+                    extra={"notify_url": self._notify_url, "dropped_notifications": self._dropped},
+                )
+                self._dropped = 0
             log.debug(
                 "FTP upload notification sent",
                 extra={"file": file_path, "notify_url": self._notify_url},

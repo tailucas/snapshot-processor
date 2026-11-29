@@ -102,9 +102,22 @@ FTP server (PUSH, connects) ──ipc──► FtpUploadListener in the app (PUL
   difference — this is that knowledge crossing a process boundary.
 - **The consumer binds, the producer connects**, matching the pylib convention
   (`exception_handler`/`Closable` bind `PULL`/`PUB`/`REP` and connect
-  `PUSH`/`REQ`). A PUSH connect queues while the consumer is down, so start
-  order does not matter; `send(..., NOBLOCK)` with `LINGER=0` means a
-  notification can never block a transfer or a shutdown.
+  `PUSH`/`REQ`). `send(..., NOBLOCK)` with `LINGER=0` means a notification can
+  never block a transfer or a shutdown.
+- **The queue is deliberately shallow and never straddles a reconnect.** The
+  producer sets `ZMQ_IMMEDIATE=1` and a small `SNDHWM` (64), so a hint is queued
+  only onto a completed connection, and never behind more than a handful of
+  others. A hint that arrives an hour late has no value — the file has settled and
+  the watcher has usually handled it — so failing fast is better than a deep
+  buffer: when the receiver is restarting or behind, the notification is dropped
+  and the file system event carries the upload. Start order still does not matter
+  for correctness, only for whether a given hint is delivered.
+- **Congestion is reported once, not per upload.** A dropped hint is a tolerated
+  condition, so `FtpUploadNotifier` logs the first failure of an episode at
+  WARNING and the rest at DEBUG (both carrying `dropped_notifications`), then one
+  INFO recovery record with the count when the channel takes a hint again. A
+  saturated channel must not read like a broken one, and the recovery record is
+  what makes the loss countable.
 - **Payloads are MessagePack** (`umsgpack`), never pickle: `recv_pyobj` would
   accept arbitrary pickles from anything that can reach the socket.
 - **Notifications are advisory.** The receiver still treats a message as "look

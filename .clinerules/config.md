@@ -102,7 +102,10 @@ section so the app runs with zero external dependencies:
   variable, so a value only needs to be set if the endpoint must move; an empty
   value disables the channel on both sides and leaves the file system watcher as
   the only trigger. A stale socket file from an unclean shutdown is removed by
-  the listener before it binds.
+  the listener before it binds. A hint is **dropped, never queued deeply**, when
+  the pipeline is behind or restarting (shallow `SNDHWM`, `ZMQ_IMMEDIATE`): the
+  watcher carries that upload, and only the first drop of an episode is a
+  WARNING (see `mq.md` §1.4).
 - Snapshot timestamps: `CAMERA_TIMEZONE` (falls back to `TZ`, then the
   container's local zone) is the zone used to interpret camera file names such
   as `HMDAlarm_20261102-105249.jpg`/`MDAlarm_20261101_063000.jpg`, which carry
