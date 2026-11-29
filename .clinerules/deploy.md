@@ -100,19 +100,50 @@ Rules:
 
 ## 6. Verifying a deploy
 
+The job asserts on **container state**, not on log text, and it distinguishes a
+recreate from a no-op:
+
 ```bash
+# Recreate the stack step
+docker compose ps -q app > "${RUNNER_TEMP}/app-container-before"
+docker compose up -d --remove-orphans
+
+# Verify step
 cid=$(docker compose ps -q app)
-docker logs "$cid" 2>&1 | grep "success: app entered RUNNING state"
-sleep 45                 # the ML stack is slow to initialise
-! docker logs "$cid" 2>&1 | grep -q "exited:"
-docker inspect "$cid" --format '{{.State.Status}} restarts={{.RestartCount}}'
+if [ "${cid}" = "${before}" ]; then
+  # image digest unchanged, so compose left the container alone:
+  # there is no startup to observe, only state to assert
+  test "$(docker inspect -f '{{.State.Running}}' "${cid}")" = true
+else
+  # fresh container: wait for supervisord, let an early crash surface
+  docker logs "${cid}" 2>&1 | grep "success: app entered RUNNING state"
+  sleep 45                 # the ML stack is slow to initialise
+  test "$(docker inspect -f '{{.State.Running}}' "${cid}")" = true
+  ! docker logs "${cid}" 2>&1 | grep "exited: app"        # log belongs to this deploy
+  test "$(docker inspect -f '{{.RestartCount}}' "${cid}")" = 0
+fi
 test -s /home/tai/snapshot-processor/data/snapshot_processor_creds   # token intact
 ```
 
-Why not something better:
+Two traps this avoids, both of which produced **false failures** on 2026-11-28:
 
+* **`pipefail` + `grep -q`.** `grep -q` exits at the first match, `docker logs`
+  then dies of SIGPIPE (141), and `set -o pipefail` reports the *pipeline* as
+  failed even though the pattern matched. The job's `log_matches` helper writes
+  the log to a file first and matches that instead.
+* **Stale log history.** `grep "exited: app"` over a long-lived container fails
+  the deploy for a restart that happened hours ago — including the sentry-caught
+  `ValueError` crash of 2026-11-28 08:00:58. The check is only meaningful for a
+  container this deploy created, so it is gated on the id having changed.
+
+Why not something better (yet):
+
+* The app exposes no endpoint; supervisord has **no control socket** in this base
+  image (`supervisorctl status` fails with `unix:///data/supervisor.sock no such
+  file`), so there is no uniform runtime health signal to query.
 * The app's own log lines do not reach `docker logs`; there is no `Startup
-  complete.` landmark in this project to grep for.
+  complete.` landmark in this project to grep for. Supervisord's "entered RUNNING
+  state" is the only landmark, short of adding an endpoint.
 * Port 21 is accepted by `docker-proxy` but returned **no FTP greeting** on
   2026-11-27 despite `RUN_FTP_SERVER=true`, so a TCP connect proves nothing. If
   that is investigated later, an FTP `220` banner would be the better assertion —

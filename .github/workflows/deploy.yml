@@ -86,6 +86,8 @@ jobs:
         working-directory: ${{ env.STACK_DIR }}
         run: |
           set -euo pipefail
+          # remember what was running, so Verify can tell a recreate from a no-op
+          docker compose ps -q app > "${RUNNER_TEMP}/app-container-before" || true
           docker compose up -d --remove-orphans
           docker compose ps
 
@@ -95,23 +97,52 @@ jobs:
           set -euo pipefail
           cid="$(docker compose ps -q app)"
           test -n "${cid}" || { echo "::error::no container for service 'app'"; exit 1; }
+          before="$(cat "${RUNNER_TEMP}/app-container-before" 2>/dev/null || true)"
 
-          # No usable endpoint and the app's own log lines do not reach
-          # `docker logs`, so supervisord's view is the available signal.
+          # Assert on container state, not on log text. Grepping the log of a
+          # long-lived container is stale -- a historical "exited: app" would fail
+          # a deploy that replaced nothing -- and unreliable: `grep -q` exits at the
+          # first match, `docker logs` then dies of SIGPIPE, and `pipefail` reports
+          # that match as a failure. Materialise the log once and match the file.
+          log_matches() {
+            local log
+            log="$(mktemp)"
+            if ! docker logs "$1" >"${log}" 2>&1; then rm -f "${log}"; return 1; fi
+            if ! grep -q -- "$2" "${log}"; then rm -f "${log}"; return 1; fi
+            rm -f "${log}"
+          }
+
+          # The app exposes no endpoint (supervisord is the runtime contract, see
+          # .clinerules/deploy.md), so its startup is only visible in this log.
           # Do not use `ss -ltn`: docker-proxy accepts every published port
           # whether or not anything is behind it.
-          for _ in $(seq 1 10); do
-            docker logs "${cid}" 2>&1 | grep -q "success: app entered RUNNING state" && break
-            sleep 2
-          done
-          docker logs "${cid}" 2>&1 | grep -q "success: app entered RUNNING state"             || { echo "::error::supervisord never reported the app as RUNNING"; docker logs --tail 40 "${cid}"; exit 1; }
+          if [ "${cid}" = "${before}" ]; then
+            # the image digest did not change, so compose left the container
+            # alone: there is no startup to observe, only state to assert
+            echo "Container unchanged (image already current); asserting state only."
+            test "$(docker inspect -f '{{.State.Running}}' "${cid}")" = true \
+              || { echo "::error::container is not running"; docker logs --tail 40 "${cid}"; exit 1; }
+          else
+            echo "Container recreated; waiting for supervisord to report the app up."
+            for _ in $(seq 1 15); do
+              log_matches "${cid}" "success: app entered RUNNING state" && break
+              sleep 2
+            done
+            log_matches "${cid}" "success: app entered RUNNING state" \
+              || { echo "::error::supervisord never reported the app as RUNNING"; docker logs --tail 40 "${cid}"; exit 1; }
 
-          sleep 45
+            # the ML stack is slow to initialise; let an early crash surface
+            sleep 45
 
-          test "$(docker inspect -f '{{.State.Running}}' "${cid}")" = true             || { echo "::error::container is not running"; docker logs --tail 40 "${cid}"; exit 1; }
-          if docker logs "${cid}" 2>&1 | grep -q "exited: app"; then
-            echo "::error::the app exited unexpectedly after starting"
-            docker logs --tail 40 "${cid}"; exit 1
+            test "$(docker inspect -f '{{.State.Running}}' "${cid}")" = true \
+              || { echo "::error::container is not running"; docker logs --tail 40 "${cid}"; exit 1; }
+            # valid here and only here: the log belongs to this deploy
+            if log_matches "${cid}" "exited: app"; then
+              echo "::error::the app exited unexpectedly after starting"
+              docker logs --tail 40 "${cid}"; exit 1
+            fi
+            test "$(docker inspect -f '{{.RestartCount}}' "${cid}")" = 0 \
+              || { echo "::error::container has restarted"; exit 1; }
           fi
 
           docker inspect "${cid}" --format 'status={{.State.Status}} restarts={{.RestartCount}}'
