@@ -33,15 +33,15 @@ This project is a **sophisticated snapshot processor** that fetches image snapsh
 * **AWS Integration**: Rekognition for object detection, CloudWatch metrics posting
 * **Resilient Message Handling**: Multi-threaded ZeroMQ relay architecture with error recovery
 
-**Platform Variants:**
-- **Main branch**: Uses [AWS Rekognition][awsr-url] for cloud-based object detection (fast, accurate, priced per-image)
-- **Jetson Nano branch**: Includes PWM fan control and local YOLOv8 detection (for edge devices)
+**Object detection modes:**
+- **AWS Rekognition** (cloud): enabled through feature flags for cloud-based object detection.
+- **Local YOLO** (Ultralytics): installed in this image and selected by feature flags; suitable for local/edge deployments.
 
 Detection results include human/person confidence scores and detailed metadata for automation decision-making.
 
 ### Architecture & Design
 
-This 1277-line Python application demonstrates patterns for building asynchronous, multi-threaded image processing pipelines.
+This 2,778-line Python application demonstrates patterns for building asynchronous, multi-threaded image processing pipelines.
 
 **Core Components** (`app/__main__.py`):
 
@@ -130,7 +130,7 @@ Beyond the Python dependencies defined in [pyproject.toml](pyproject.toml), the 
 * **IP Cameras**: Foscam or similar HTTP-based snapshot API (for fetching images)
 
 Optional services:
-* **Jetson Nano**: For local YOLOv8 detection with PWM fan control (see branches)
+* **Jetson Nano**: PWM fan control lives on the Jetson branch; local YOLO detection is available in this image.
 * **PyTorch**: For local YOLOv8 model inference (CPU or GPU)
 
 ### Required Tools
@@ -142,7 +142,7 @@ Install these tools and ensure they're on your environment `$PATH`:
 * **`uv`**: Python package manager - https://docs.astral.sh/uv/getting-started/installation/
 
 For local development (optional):
-* **`python3`**: Python 3.12+ runtime
+* **`python3`**: Python 3.14+ runtime
 
 ### Installation
 
@@ -222,7 +222,7 @@ For local development (optional):
    ```
 
    Multi-stage Docker build process:
-   - Extends `tailucas/base-app:latest` base image
+   - Extends `ghcr.io/tailucas/base-app:${BASE_TAG}` base image
    - Installs locale support
    - Adds backup scripts
    - Configures cron jobs
@@ -280,7 +280,7 @@ The `ObjectDetector` class (line 902) provides detection abstraction:
 - Identifies objects, scenes, and human presence with confidence scores
 - Returns structured metadata for automation decisions
 - Scales automatically with load (pay-per-image pricing)
-- Primary detection for main branch
+- Cloud detection path when enabled by feature flags
 
 **YOLOv8 Mode** (local, CPU/GPU):
 - Uses Ultralytics YOLOv8 neural network model
@@ -288,7 +288,7 @@ The `ObjectDetector` class (line 902) provides detection abstraction:
 - Identifies human presence with confidence thresholds
 - Privacy-focused (no cloud dependency)
 - Included in optional `coding` dependency group
-- Suitable for Jetson Nano and edge deployments
+- Suitable for local/edge deployments
 
 Feature flags control which detector is active.
 
@@ -366,7 +366,7 @@ Primary build orchestration (run `make help` for all targets):
 - `make build` - Build Docker image with all dependencies and application code
 - `make run` - Run container in foreground with full log output
 - `make rund` - Run container detached (persists after terminal close)
-- `make configure` - Generate .env and docker-compose.yml from 1Password secrets
+- `make configure` - Generate `.env` from 1Password secrets (`docker-compose.yml` is host-owned)
 - `make datadir` - Create data directory with proper permissions (UID/GID 999)
 - `make python` - Setup Python virtual environment with uv
 - `make push` - Push built image to Docker Hub/registry
@@ -375,7 +375,7 @@ Primary build orchestration (run `make help` for all targets):
 
 ### Dockerfile
 
-Extends `tailucas/base-app:latest` with:
+Extends `ghcr.io/tailucas/base-app:${BASE_TAG}` with:
 - Locale generation (LANG/LANGUAGE args)
 - Backup authentication token scripts
 - Cron job configuration (backup_auth_token, cleanup_snapshots)
@@ -391,7 +391,7 @@ Extends `tailucas/base-app:latest` with:
 ### Dependencies
 
 **Python** (`pyproject.toml`, managed via uv):
-- `tailucas-pylib>=0.5.6` - Shared utilities, threading, ZeroMQ, RabbitMQ
+- `tailucas-pylib>=0.9.0` - Shared utilities, threading, ZeroMQ, RabbitMQ
 - `pydrive>=1.3.1` - Google Drive API integration
 - `pyftpdlib>=2.0.1` - FTP server implementation
 - `cachetools>=6.2.0` - LRU image caching
