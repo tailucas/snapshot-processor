@@ -15,9 +15,10 @@ keywords:
 ---
 # Deployment — building and shipping `snapshot-processor` with GitHub Actions
 
-**Status: repo changes applied 2026-11-27, NOT committed, NOT yet deployable.**
-The live stack on `acer` was deliberately left untouched (§7 closes the ordering
-dependency before the first deploy).
+**Status: GitHub Actions CI and deploy workflows are committed and active on
+the `master` branch.** The repo compose deliberately does not use compose
+`secrets:`; runtime 1Password credentials come from the host `.env` (mode
+`0600`). Verify the live stack with §6 before changing it.
 
 Reference implementation: `tailucas/simple-app` (`.opencode/rules/github-actions.md`).
 Runner facts: home-lab `.opencode/rules/github-runner.md`, `docs/ci-deploy.md`.
@@ -41,7 +42,7 @@ one that holds a credential **file** you cannot regenerate.
 | Requirement | Detail |
 |---|---|
 | **Google OAuth token** | `data/snapshot_processor_creds` — see §3. **Irreplaceable.** |
-| **1Password Connect** | Runtime dependency: `app/ftp_server.py` uses `Creds()`. Live it arrives via compose `secrets:` → `/run/secrets/*`; `.env` has **no `OP_*`**. |
+| **1Password Connect** | Runtime dependency: `app/ftp_server.py` uses `Creds()`. The repo compose deliberately does not declare `secrets:`; the host `.env` (mode `0600`) supplies `OP_CONNECT_HOST=http://host.docker.internal:8082`, `OP_CONNECT_TOKEN` and `OP_VAULT`. |
 | **FTP data ports** | `21` plus the published passive range `30000-30009`. These must stay in step with `FTP_PASV_MIN_PORT`/`FTP_PASV_MAX_PORT` in `.env`; drifting one without the other gives a server that authenticates and then hangs on `LIST`. |
 | **`settings.yaml`** | Copied into the image; contains the `[gdrive]` section whose `creds_file` points at the token above. |
 | **`config/` + `config/cron/`** | `backup_auth_token` and `cleanup_snapshots` jobs are registered at build time via `app_setup.sh`. |
@@ -85,7 +86,7 @@ Rules:
 | Ports | 21 (FTP), 30000-30009 (passive), 8080, 8090 |
 | Image ref | `tailucas/snapshot-processor:latest` (`lab_image_snapshot_processor`) |
 | Catalog | `ansible/vars/container_catalog.yml` → `snapshot-processor` |
-| Secrets live | `/run/secrets/op_connect_token`, `/run/secrets/op_vault`; no `OP_*` in `.env` |
+| Secrets live | Host `.env` (mode `0600`) carries `OP_CONNECT_HOST=http://host.docker.internal:8082`, `OP_CONNECT_TOKEN` and `OP_VAULT`; compose `secrets:` is not used |
 | `data/` | 1.1 GB, dominated by `ftp/uploads/` |
 | Repo | `tailucas/snapshot-processor`, branch **`master`** |
 
@@ -184,25 +185,22 @@ Why the checks look like this:
 The genuinely meaningful checks are outside the deploy job: a camera upload
 arriving, a detection appearing in `data/detect/`, or a Drive upload landing.
 
-## 7. Before the first deploy — ordering matters
+## 7. If a host still has the pre-migration secrets layout
 
-The repo compose no longer declares `secrets:`, but the **host was not touched**:
+The repo contract is: `docker-compose.yml` has no `secrets:` block, and the host
+`.env` carries `OP_CONNECT_HOST=http://host.docker.internal:8082`,
+`OP_CONNECT_TOKEN` and `OP_VAULT` (mode `0600`). If a host still has the old
+layout, migrate it in this order before deploying:
 
-* `/home/tai/snapshot-processor/docker-compose.yml` still has `secrets:` and
-  relies on the operator's shell;
-* `/home/tai/snapshot-processor/.env` still has **no `OP_*`**.
-
-Before deploying, in this order:
-
-1. Confirm `data/snapshot_processor_creds` exists and is non-empty, and take a
-   copy **outside** `data/` (it is the only unrecoverable thing here).
-2. Add `OP_CONNECT_HOST=http://host.docker.internal:8082`, `OP_CONNECT_TOKEN`,
-   `OP_VAULT` to the host `.env` (`chmod 600`). The token is already inside the
-   running container: `docker exec <cid> cat /run/secrets/op_connect_token`.
-3. Mirror the `secrets:` removal on the host compose.
-4. Prove it: `env -u OP_CONNECT_TOKEN -u OP_VAULT docker compose up -d --force-recreate`,
+1. Confirm `data/snapshot_processor_creds` exists and is non-empty, and take a copy
+   **outside** `data/` (it is the only unrecoverable thing here).
+2. Add the three `OP_*` values to the host `.env` (mode `0600`). Use the values already
+   inside the running container at `/run/secrets/op_connect_token` and
+   `/run/secrets/op_vault` without printing them.
+3. Remove the `secrets:` block from the host compose so it mirrors the repo.
+4. Prove it with `env -u OP_CONNECT_TOKEN -u OP_VAULT docker compose up -d --force-recreate`,
    then confirm the container stays up and `data/` still holds the token file.
-5. Only then grant the repo to `acer-deploy`.
+5. Only then allow `deploy.yml` to run.
 
 ## 8. Related documents
 

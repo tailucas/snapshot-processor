@@ -10,7 +10,7 @@ globs:
 # snapshot-processor Build System (Python Toolchain)
 
 snapshot-processor is a **Python-only** application built on the
-`tailucas/base-app:latest` base image. The `Makefile` is a **build graph**,
+`ghcr.io/tailucas/base-app:${BASE_TAG}` base image. The `Makefile` is a **build graph**,
 not a list of commands: artifacts are modeled as real file targets so repeated
 invocations skip work that is already up to date. This file documents the
 conventions a fork must preserve when extending the application.
@@ -67,7 +67,7 @@ conventions a fork must preserve when extending the application.
 
 ## 3. Container build (`Dockerfile`)
 
-The `Dockerfile` extends `tailucas/base-app:latest` and does **not** build
+The `Dockerfile` extends `ghcr.io/tailucas/base-app:${BASE_TAG}` and does **not** build
 language toolchains itself:
 
 - Sets `UV_NO_DEFAULT_GROUPS=1` so the production image installs main

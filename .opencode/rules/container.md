@@ -8,7 +8,7 @@ globs:
 
 # snapshot-processor Container & Process Management
 
-snapshot-processor is a **Docker image extending `tailucas/base-app:latest`**:
+snapshot-processor is a **Docker image extending `ghcr.io/tailucas/base-app:${BASE_TAG}`**:
 a single Ubuntu container running **supervisord** as the process manager, with
 a layered entrypoint/setup convention inherited from the template. This file
 documents the container lifecycle and the **override seam** that lets a fork
@@ -17,7 +17,7 @@ add behaviour without editing the base image's core scripts.
 ## 1. Build (`Dockerfile`)
 
 The `Dockerfile` is a **single stage** that extends
-`tailucas/base-app:latest`:
+`ghcr.io/tailucas/base-app:${BASE_TAG}`:
 
 - `ENV UV_NO_DEFAULT_GROUPS=1` so `uv sync` installs main dependencies only.
 - `USER root` for locale generation (LANG/LANGUAGE args) and config writes.
