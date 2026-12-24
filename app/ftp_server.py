@@ -17,7 +17,7 @@ from tailucas_pylib.creds import Creds
 #: a "look at this path now" hint, not work to preserve: by the time a backlog of
 #: them drains the file has long since settled and the file system watcher has
 #: usually handled it already, so a shallow queue that fails fast is more useful
-#: than a deep one that delivers an hour-old hint (see .clinerules/mq.md).
+#: than a deep one that delivers an hour-old hint (see .opencode/rules/mq.md).
 NOTIFY_SEND_HWM = 64
 
 

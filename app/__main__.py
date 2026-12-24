@@ -201,7 +201,7 @@ DETECTION_METADATA_MAX_BYTES = 64 * 1024
 
 # A detection sidecar may also name the trace that produced it: camera-checker
 # writes the trace_id/span_id of the span that decided the detection (its
-# zone.event span, camera-checker/.clinerules/ftp.md §2), because a file drop is
+# zone.event span, camera-checker/.opencode/rules/ftp.md §2), because a file drop is
 # the one hand-off with no message to carry an OpenTelemetry context. Parenting
 # this process's work on that span is what makes one detection one trace, from
 # the rule engine's decision through the archive, the device event published

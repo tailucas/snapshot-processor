@@ -133,7 +133,7 @@ jobs:
           }
 
           # The app exposes no endpoint (supervisord is the runtime contract, see
-          # .clinerules/deploy.md), so its startup is only visible in this log.
+          # .opencode/rules/deploy.md), so its startup is only visible in this log.
           # Do not use `ss -ltn`: docker-proxy accepts every published port
           # whether or not anything is behind it.
           if [ "${cid}" = "${before}" ]; then

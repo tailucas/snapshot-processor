@@ -1,3 +1,10 @@
+---
+globs:
+  - 'app/**'
+  - 'config/**'
+  - 'tests/**'
+  - 'Makefile'
+---
 # snapshot-processor Observability Rules (OpenTelemetry via pylib)
 
 snapshot-processor gets its OpenTelemetry (OTEL) support entirely from the
@@ -170,7 +177,7 @@ without help every uploaded detection starts its own trace, and "the dog in the
 pool" is two unrelated traces in two services.
 
 `camera-checker` solves that by naming its trace in the still's JSON sidecar
-(`camera-checker/.clinerules/ftp.md` §2):
+(`camera-checker/.opencode/rules/ftp.md` §2):
 
 ```json
 {"schema":"camera-checker/detection/v1","detected_class":"dog",
@@ -206,6 +213,6 @@ Rules for consuming it:
   metadata`) — otherwise "did it pick this up?" is unanswerable from the log.
 
 The corresponding producer-side contract lives in `camera-checker`:
-`.clinerules/ftp.md` §2 (what the sidecar carries) and
-`.clinerules/observability.md` §6c (why the context travels in the queue entry,
+`.opencode/rules/ftp.md` §2 (what the sidecar carries) and
+`.opencode/rules/observability.md` §6c (why the context travels in the queue entry,
 never on `Alert`).
