@@ -65,6 +65,7 @@ from tailucas_pylib.aws.metrics import post_count_metric
 from tailucas_pylib.datetime import (
     make_iso_timestamp,
     make_timestamp,
+    make_unix_timestamp,
 )
 from tailucas_pylib.flags import is_flag_enabled
 from tailucas_pylib.handler import exception_handler
@@ -1778,7 +1779,7 @@ class UploadEventHandler(FileSystemEventHandler, Closable):
     def _notify_object_detection(self, device_event, snapshot_path: str) -> None:
         """Hand an uploaded snapshot to the object detection pipeline."""
         device_label = device_event.device_location or device_event.device_key
-        unix_timestamp = int((device_event.timestamp.replace(tzinfo=None) - datetime(1970, 1, 1)).total_seconds())
+        unix_timestamp = make_unix_timestamp(timestamp=device_event.timestamp)
         publisher_data = create_publisher_struct(
             device_key=device_event.device_key,
             device_label=device_label,
