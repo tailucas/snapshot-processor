@@ -703,7 +703,7 @@ CAMERA_SNAPSHOT_TIMESTAMP = re.compile(r"(\d{8})[-_](\d{6})$")
 
 def _make_timestamp(value: Any = None) -> datetime:
     """make_timestamp() is untyped upstream, so narrow its result here."""
-    return cast("datetime", make_timestamp(timestamp=value))
+    return cast("datetime", make_timestamp(timestamp=value, as_tz=UTC))
 
 
 def _snapshot_capture_time(snapshot_path: str) -> datetime:
@@ -883,7 +883,7 @@ class Snapshot(ZmqRelay):
         ):
             log.error("Malformed event payload", extra={"control_payload": control_payload})
             return
-        timestamp = make_timestamp(timestamp=control_payload["snapshot"]["timestamp"])
+        timestamp = make_timestamp(timestamp=control_payload["snapshot"]["timestamp"], as_tz=UTC)
         output_trigger = control_payload["snapshot"]["output_triggered"]
         device_key = output_trigger["device_key"]
         # the trigger's own label falls back to the publisher's device key
@@ -1064,12 +1064,12 @@ class DeviceEvent:
     @property
     def timestamp(self):
         if self._timestamp is None:
-            self._timestamp = make_timestamp()
+            self._timestamp = make_timestamp(as_tz=UTC)
         return self._timestamp
 
     @timestamp.setter
     def timestamp(self, value):
-        self._timestamp = make_timestamp(timestamp=value)
+        self._timestamp = make_timestamp(timestamp=value, as_tz=UTC)
 
     @property
     def timestamp_string(self):
@@ -1779,7 +1779,7 @@ class UploadEventHandler(FileSystemEventHandler, Closable):
     def _notify_object_detection(self, device_event, snapshot_path: str) -> None:
         """Hand an uploaded snapshot to the object detection pipeline."""
         device_label = device_event.device_location or device_event.device_key
-        unix_timestamp = make_unix_timestamp(timestamp=device_event.timestamp)
+        unix_timestamp = make_unix_timestamp(timestamp=device_event.timestamp, as_tz=UTC)
         publisher_data = create_publisher_struct(
             device_key=device_event.device_key,
             device_label=device_label,
