@@ -814,7 +814,7 @@ class CameraConfig:
 
     @property
     def rtsp_port(self):
-        return self.rtsp_port
+        return self._rtsp_port
 
     @property
     def camera_storage(self):
