@@ -69,6 +69,7 @@ from tailucas_pylib.datetime import (
 )
 from tailucas_pylib.flags import is_flag_enabled
 from tailucas_pylib.handler import exception_handler
+from tailucas_pylib.health import HealthServer, HealthState
 from tailucas_pylib.process import SignalHandler
 from tailucas_pylib.rabbit import TracingRabbitMQRelay, TracingZMQListener
 from tailucas_pylib.threads import bye, die, thread_nanny
@@ -262,7 +263,7 @@ class DerivedSnapshotRegistry:
     def kind(self, snapshot_path: str) -> str | None:
         """The operation that wrote the file, or None when it is not ours."""
         with self._lock:
-            return self._kinds.get(snapshot_path)
+            return self._kinds.get(snapshot_path)  # type: ignore[no-any-return]
 
 
 derived_snapshots = DerivedSnapshotRegistry()
@@ -2724,6 +2725,11 @@ def main():
     # must be main thread
     signal_handler = SignalHandler()
     publisher_socket = zmq_socket(zmq.PUSH)
+
+    health_state = HealthState(started_at=time.monotonic(), details={"device_name": DEVICE_NAME})
+    health_server = HealthServer(state=health_state, host="127.0.0.1", port=8088)
+    health_server.start()
+
     try:
         # startup completed
         # back to INFO logging
@@ -2745,6 +2751,7 @@ def main():
         nanny.start()
         # start heartbeat loop
         publisher_socket.connect(URL_WORKER_RABBIT_PUBLISHER)
+        health_state.mark_ready()
         while not threads.shutting_down:
             publisher_socket.send_pyobj(
                 (
@@ -2755,9 +2762,12 @@ def main():
                     },
                 )
             )
+            health_state.record_sample(triggered=0)
             threads.interruptable_sleep.wait(HEARTBEAT_INTERVAL_SECONDS)
         raise RuntimeWarning("Shutting down...")
     except KeyboardInterrupt, RuntimeWarning, ContextTerminated:
+        health_state.mark_not_ready()
+        health_state.mark_unhealthy("shutting down")
         die()
         log.debug("Shutting down RabbitMQ control listener...")
         mq_control_listener.stop()
@@ -2771,6 +2781,7 @@ def main():
         # since this thread and the signal handler are one and the same
         publisher_socket.close()
     finally:
+        health_server.stop()
         zmq_term()
     bye()
 
